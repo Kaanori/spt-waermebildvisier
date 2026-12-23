@@ -1,24 +1,27 @@
 // ---------------------------------------------------------------
-//  WaermebildVisier - die Waermebildbrille wirkt auch im Zielfernrohr
+//  WaermebildVisier - the thermal goggles work through the scope too
 //
-//  WARUM MAN SONST NICHTS SIEHT: Ein vergroesserndes Visier zeichnet
-//  sein Bild mit einer EIGENEN kleinen Kamera (OpticComponentUpdater)
-//  und legt es auf die Linse. Waermebild bekommt diese Kamera im Spiel
-//  nur, wenn das Visier SELBST ein Waermebildvisier ist - siehe
-//  OpticComponentUpdater.CopyComponentFromOptic. Die Brille (T-7) sitzt
-//  dagegen nur auf der Hauptkamera. Zusaetzlich wird das Linsenbild
-//  mit Waermebild gar nicht erst gezeichnet - das hebt LinseUndPunkt.cs
-//  auf. Erst beides zusammen ergibt ein Waermebild im Zielfernrohr.
+//  WHY YOU OTHERWISE SEE NOTHING: a magnifying sight draws
+//  its image with its OWN small camera (OpticComponentUpdater)
+//  and puts it on the lens. In the game this camera only gets thermal
+//  if the sight ITSELF is a thermal sight - see
+//  OpticComponentUpdater.CopyComponentFromOptic. The goggles (T-7), in
+//  contrast, sit only on the main camera. On top of that, the lens image
+//  isn't even drawn with thermal - LinseUndPunkt.cs
+//  lifts that. Only both together give a thermal image in the scope.
 //
-//  WAS WIR HIER TUN: Solange die Brille an ist, schalten wir auch auf
-//  der Visierkamera Waermebild ein, mit genau den Werten der Brille.
-//  Waermebildvisiere (FLIR, Echo1) lassen wir in Ruhe, die regelt das
-//  Spiel selbst.
+//  WHAT WE DO HERE: while the goggles are on, we also switch on thermal
+//  on the sight camera, with exactly the values of the goggles.
+//  We leave thermal sights (FLIR, Echo1) alone, the game handles
+//  those itself.
 //
-//  LateUpdate statt CopyComponentFromOptic: Letzteres laeuft nur beim
-//  Wechsel des Visiers. Die Brille kann man aber mitten im Zielen an-
-//  und ausschalten, deshalb pruefen wir jedes Bild.
+//  LateUpdate instead of CopyComponentFromOptic: the latter only runs when
+//  the sight changes. But the goggles can be switched on and off
+//  in the middle of aiming, so we check every frame.
 // ---------------------------------------------------------------
+using BepInEx.Unity.IL2CPP;
+using SPTushonka.Reflection.Patching;
+using System.Reflection;
 using System;
 using BepInEx;
 using BepInEx.Configuration;
@@ -28,43 +31,58 @@ using HarmonyLib;
 
 namespace WaermebildVisier
 {
-	[BepInPlugin("com.kaan.waermebildvisier", "WaermebildVisier", "1.2.0")]
-	public class WaermebildVisierPlugin : BaseUnityPlugin
+	[BepInPlugin("com.kaan.waermebildvisier", "WaermebildVisier", "2.0.0")]
+	public class WaermebildVisierPlugin : BasePlugin
 	{
-		internal static ManualLogSource Log;
+		internal static new ManualLogSource Log;
 		internal static ConfigEntry<bool> Aktiv;
+#if SPT41
 		internal static ConfigEntry<bool> GlasAusblenden;
+#endif
 		internal static ConfigEntry<bool> ZaunReparieren;
 
-		private void Awake()
+		public override void Load()
 		{
-			Log = Logger;
-			Aktiv = Config.Bind("Allgemein", "Aktiv", true,
-				"Waermebildbrille mit allen Visieren nutzen: Leuchtpunkt von Rotpunkt/Holo und Waermebild im Zielfernrohr.");
-			GlasAusblenden = Config.Bind("Allgemein", "Glas ausblenden", true,
-				"Bei Waermebild das Glas von Rotpunkt-/Holovisieren ausblenden, damit man hindurchsieht.");
-			ZaunReparieren = Config.Bind("Allgemein", "Fix see-through fences in thermal (game shader bug)", true,
+			Log = base.Log;
+			Aktiv = Config.Bind("General", "Enabled", true,
+				"Use thermal goggles with all sights: the dot of red dot/holo sights and thermal image in the scope.");
+#if SPT41
+			GlasAusblenden = Config.Bind("General", "Hide glass", true,
+				"With thermal on, hide the glass of red dot/holo sights so you can see through.");
+#endif
+			ZaunReparieren = Config.Bind("General", "Fix see-through fences in thermal (game shader bug)", true,
 				"Chain-link fences (e.g. blue construction fence on Factory) turn into solid walls in thermal vision because of a game shader bug. While a thermal camera renders, affected materials get a correct cutout shader.");
+			SettingsMigration.Run(Config, Log,
+				("Allgemein", "Aktiv", Aktiv),
+				("Allgemein", "Fix see-through fences in thermal (game shader bug)", ZaunReparieren));
+#if SPT41
 			gameObject.AddComponent<GlasAusblender>();
-			Harmony harmony = new Harmony("com.kaan.waermebildvisier");
-			harmony.PatchAll(typeof(VisierKameraPatch));
-			harmony.PatchAll(typeof(LinseUndPunktPatch));
-			harmony.PatchAll(typeof(ZaunThermalPatch));
+#endif
+			new VisierKameraPatch().Enable();
+			// 5.0-CHECK: SSAAPropagator no longer has the thermal lock (methods are gone).
+			// LinseUndPunkt and GlasAusblender are off until the in-game test shows whether they are still needed.
+			new ZaunVorPatch().Enable();
+			new ZaunNachPatch().Enable();
+			new ZaunAusPatch().Enable();
 			ZaunFix.Starten();
-			Log.LogInfo("WaermebildVisier geladen");
+			Log.LogInfo("WaermebildVisier loaded");
 		}
 	}
 
-	[HarmonyPatch(typeof(OpticComponentUpdater), nameof(OpticComponentUpdater.LateUpdate))]
-	internal static class VisierKameraPatch
+	internal class VisierKameraPatch : ModulePatch
 	{
-		// Haben WIR das Waermebild der Visierkamera eingeschaltet? Nur dann
-		// schalten wir es auch wieder aus - ein echtes Waermebildvisier
-		// geht uns nichts an.
+		protected override MethodBase GetTargetMethod()
+		{
+			return AccessTools.Method(typeof(OpticComponentUpdater), nameof(OpticComponentUpdater.LateUpdate));
+		}
+
+		// Did WE switch on the sight camera's thermal? Only then
+		// do we switch it off again - a real thermal sight
+		// is none of our business.
 		private static bool _vonUnsAn;
 		private static bool _fehlerGemeldet;
 
-		[HarmonyPostfix]
+		[PatchPostfix]
 		private static void Nachher(OpticComponentUpdater __instance)
 		{
 			try
@@ -76,14 +94,14 @@ namespace WaermebildVisier
 					return;
 				}
 
-				ScopeThermalVisionData eigenes = sicht.ScopeData != null ? sicht.ScopeData.ThermalVisionData : null;
-				if (eigenes != null && eigenes.ThermalVision)
+				OpticSettings.ThermalVisionModule eigenes = sicht.OpticSettings != null ? sicht.OpticSettings.ThermalVision : null;
+				if (eigenes != null && eigenes.IsEnabled)
 				{
 					_vonUnsAn = false;
 					return;
 				}
 
-				ThermalVision brille = CameraManager.Instance.ThermalVision;
+				ThermalVision brille = CameraManager.Instance?.EffectsController?.ThermalVision?.TryCast<ThermalVision>();
 				bool brilleAn = WaermebildVisierPlugin.Aktiv.Value
 					&& brille != null && brille.enabled && brille.On;
 
@@ -96,7 +114,7 @@ namespace WaermebildVisier
 						visier.On = true;
 						if (!_vonUnsAn)
 						{
-							WaermebildVisierPlugin.Log.LogInfo("Brille an - Waermebild auch im Visier " + sicht.name);
+							WaermebildVisierPlugin.Log.LogInfo("Goggles on - thermal image in the sight too " + sicht.name);
 						}
 						_vonUnsAn = true;
 					}
@@ -118,8 +136,8 @@ namespace WaermebildVisier
 			}
 		}
 
-		/// <summary>Werte der Brille auf die Visierkamera kopieren - dieselben
-		/// Felder, die das Spiel fuer ein echtes Waermebildvisier setzt.</summary>
+		/// <summary>Copy the goggles' values to the sight camera - the same
+		/// fields the game sets for a real thermal sight.</summary>
 		private static void Uebernehmen(ThermalVision brille, ThermalVision visier)
 		{
 			visier.IsGlitch = brille.IsGlitch;

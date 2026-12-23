@@ -1,23 +1,24 @@
+#if SPT41
 // ---------------------------------------------------------------
-//  GlasAusblender - das Rotpunkt-/Hologlas verdeckt das Waermebild
+//  GlasAusblender - the red dot/holo glass covers the thermal image
 //
-//  BEFUND (Test 2026-09-22, EOTech): Mit LinseUndPunkt.cs ist der
-//  Leuchtpunkt bei Waermebild wieder da - aber das Fenster des Visiers
-//  ist komplett schwarz, waehrend man daneben die Baeume sieht. Das
-//  Glas wird im Waermebild also wie eine feste, kalte Flaeche
-//  gezeichnet. Wie genau, steht im Shader des Glases, und den koennen
-//  wir nicht lesen.
+//  FINDING (test 2026-09-22, EOTech): with LinseUndPunkt.cs the
+//  reticle dot is back with thermal on - but the sight's window
+//  is completely black, while you see the trees next to it. So the
+//  glass is drawn like a solid, cold surface in the thermal image.
+//  How exactly is in the glass's shader, and we can't
+//  read that.
 //
-//  VERSUCH: Solange Waermebild an ist, schieben wir den Renderer des
-//  aktiven Rotpunktglases auf eine Ebene (Layer), die die Hauptkamera
-//  nicht zeichnet. Den Leuchtpunkt malt SSAAPropagator trotzdem - er
-//  nutzt CommandBuffer.DrawRenderer, und das fragt die Ebene nicht ab.
-//  Beim Ausschalten kommt die alte Ebene zurueck.
+//  EXPERIMENT: while thermal is on, we move the renderer of the
+//  active red dot glass to a layer that the main camera
+//  does not draw. SSAAPropagator paints the reticle anyway - it
+//  uses CommandBuffer.DrawRenderer, which doesn't check the layer.
+//  When switched off, the old layer comes back.
 //
-//  DIAGNOSE: Ist die schwarze Flaeche ein ANDERES Bauteil als das
-//  Rotpunktglas, bringt der Versuch nichts. Deshalb schreiben wir beim
-//  ersten Zielen mit Waermebild alle Bauteile des Visiers ins Log -
-//  Name, Shader, Ebene -, damit wir das richtige finden.
+//  DIAGNOSIS: if the black area is a DIFFERENT part than the
+//  red dot glass, the experiment achieves nothing. So on the
+//  first aim with thermal we write all parts of the sight to the log -
+//  name, shader, layer - so that we find the right one.
 // ---------------------------------------------------------------
 using System;
 using System.Collections.Generic;
@@ -29,6 +30,8 @@ namespace WaermebildVisier
 {
 	internal class GlasAusblender : MonoBehaviour
 	{
+		public GlasAusblender(IntPtr pointer) : base(pointer) { }
+
 		private Renderer _ausgeblendet;
 		private int _alteEbene;
 		private readonly HashSet<int> _protokolliert = new HashSet<int>();
@@ -67,7 +70,7 @@ namespace WaermebildVisier
 				if (!_fehlerGemeldet)
 				{
 					_fehlerGemeldet = true;
-					WaermebildVisierPlugin.Log.LogError("GlasAusblender: " + fehler);
+					WaermebildVisierPlugin.Log.LogError("Glass hider: " + fehler);
 				}
 			}
 		}
@@ -86,8 +89,8 @@ namespace WaermebildVisier
 			_ausgeblendet = null;
 		}
 
-		/// <summary>Eine Ebene, die die Hauptkamera NICHT zeichnet. Ebene 0
-		/// (Default) lassen wir aus, die ist fast immer sichtbar.</summary>
+		/// <summary>A layer that the main camera does NOT draw. We leave out
+		/// layer 0 (Default), it is almost always visible.</summary>
 		private static int FreieEbene(Camera haupt)
 		{
 			for (int ebene = 31; ebene > 0; ebene--)
@@ -113,19 +116,19 @@ namespace WaermebildVisier
 			}
 
 			StringBuilder text = new StringBuilder();
-			text.AppendLine("Visier mit Waermebild: Rotpunktglas '" + glas.name + "' Ebene "
-				+ glas.gameObject.layer + " -> " + frei + ", Bauteile unter '" + wurzel.name + "':");
+			text.AppendLine("Sight with thermal: red dot glass '" + glas.name + "' layer "
+				+ glas.gameObject.layer + " -> " + frei + ", parts under '" + wurzel.name + "':");
 			int anzahl = 0;
 			foreach (Renderer teil in wurzel.GetComponentsInChildren<Renderer>(true))
 			{
 				if (++anzahl > 60)
 				{
-					text.AppendLine("   ... (gekuerzt)");
+					text.AppendLine("   ... (truncated)");
 					break;
 				}
 				text.Append("   ").Append(teil == glas ? "* " : "  ")
 					.Append(Pfad(teil.transform, wurzel))
-					.Append(" | Ebene ").Append(teil.gameObject.layer)
+					.Append(" | layer ").Append(teil.gameObject.layer)
 					.Append(" | an=").Append(teil.enabled && teil.gameObject.activeInHierarchy);
 				foreach (Material material in teil.sharedMaterials)
 				{
@@ -153,3 +156,4 @@ namespace WaermebildVisier
 		}
 	}
 }
+#endif

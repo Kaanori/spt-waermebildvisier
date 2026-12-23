@@ -1,24 +1,26 @@
+#if SPT41
 // ---------------------------------------------------------------
-//  LinseUndPunkt - Leuchtpunkt und Linsenbild auch mit Waermebild
+//  LinseUndPunkt - reticle dot and lens image with thermal too
 //
-//  DIE EIGENTLICHE SPERRE: Nach der Kantenglaettung zeichnet
-//  SSAAPropagator in einem eigenen Schritt ("OutputOptic") zwei Dinge
-//  ins fertige Bild: das Linsenbild eines Zielfernrohrs und den
-//  Leuchtpunkt von Rotpunkt-/Holovisieren. Der ganze Schritt haengt an
+//  THE ACTUAL LOCK: after anti-aliasing,
+//  SSAAPropagator draws two things into the finished image in a
+//  separate step ("OutputOptic"): the lens image of a scope and the
+//  reticle dot of red dot/holo sights. The whole step depends on
 //
 //      if (!_thermalVisionIsOn && (_opticLensRenderer != null || _collimatorRenderer != null))
 //
-//  Mit Waermebild entfaellt er also komplett: Beim Rotpunkt sieht man
-//  die Welt durchs Glas, aber keinen Punkt - beim Zielfernrohr fehlt
-//  das ganze Linsenbild.
+//  So with thermal it is skipped entirely: with a red dot you see
+//  the world through the glass but no dot - with a scope the
+//  whole lens image is missing.
 //
-//  WAS WIR TUN: In OnRenderImage und FillCommandBuffer wird
-//  _thermalVisionIsOn je ZWEIMAL gelesen. Die ERSTE Stelle ist diese
-//  Sperre - die biegen wir auf SperreAktiv() um. Die ZWEITE schaltet
-//  den Waermebildfilter fuers ganze Bild und bleibt, wie sie ist. So
-//  laufen Linse und Punkt ganz normal mit durch den Filter, wie der
-//  Rest des Bildes auch.
+//  WHAT WE DO: in OnRenderImage and FillCommandBuffer
+//  _thermalVisionIsOn is read TWICE each. The FIRST place is this
+//  lock - we redirect it to SperreAktiv(). The SECOND switches
+//  the thermal filter for the whole image and stays as it is. That way
+//  lens and dot simply go through the filter like the
+//  rest of the image.
 // ---------------------------------------------------------------
+using SPTushonka.Reflection.Patching;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -26,8 +28,7 @@ using HarmonyLib;
 
 namespace WaermebildVisier
 {
-	[HarmonyPatch]
-	internal static class LinseUndPunktPatch
+	internal class LinseUndPunktPatch : ModulePatch
 	{
 		private static readonly FieldInfo WaermeFeld =
 			AccessTools.Field(typeof(SSAAPropagator), nameof(SSAAPropagator._thermalVisionIsOn));
@@ -38,8 +39,8 @@ namespace WaermebildVisier
 			yield return AccessTools.Method(typeof(SSAAPropagator), nameof(SSAAPropagator.FillCommandBuffer));
 		}
 
-		/// <summary>Ersatz fuer die erste Abfrage: true heisst "Linse und
-		/// Punkt NICHT zeichnen". Mit aktiver Mod sperren wir nie.</summary>
+		/// <summary>Replacement for the first check: true means "do NOT draw
+		/// lens and dot". With the mod active we never lock.</summary>
 		public static bool SperreAktiv(SSAAPropagator propagator)
 		{
 			return propagator._thermalVisionIsOn && !WaermebildVisierPlugin.Aktiv.Value;
@@ -52,8 +53,8 @@ namespace WaermebildVisier
 			{
 				if (!ersetzt && befehl.LoadsField(WaermeFeld))
 				{
-					// Die Instanz liegt schon auf dem Stapel (ldarg.0 davor) -
-					// statt das Feld zu lesen, reichen wir sie an SperreAktiv.
+					// The instance is already on the stack (ldarg.0 before it) -
+					// instead of reading the field, we pass it to SperreAktiv.
 					ersetzt = true;
 					yield return new CodeInstruction(OpCodes.Call,
 						AccessTools.Method(typeof(LinseUndPunktPatch), nameof(SperreAktiv))).MoveLabelsFrom(befehl);
@@ -63,12 +64,13 @@ namespace WaermebildVisier
 			}
 			if (ersetzt)
 			{
-				WaermebildVisierPlugin.Log.LogInfo("Optik-Sperre bei Waermebild aufgehoben in " + methode.Name);
+				WaermebildVisierPlugin.Log.LogInfo("Optic lock on thermal lifted in " + methode.Name);
 			}
 			else
 			{
-				WaermebildVisierPlugin.Log.LogError("Optik-Sperre NICHT gefunden in " + methode.Name + " - Spielversion geaendert?");
+				WaermebildVisierPlugin.Log.LogError("Optic lock NOT found in " + methode.Name + " - game version changed?");
 			}
 		}
 	}
 }
+#endif

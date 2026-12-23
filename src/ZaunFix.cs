@@ -1,24 +1,26 @@
 // ---------------------------------------------------------------
-//  ZaunFix - Maschendraht bleibt im Waermebild durchsichtig
+//  ZaunFix - chain-link fence stays see-through in the thermal image
 //
-//  URSACHE (Befund 12.11.2026, Shader-Disassembly):
-//  Der Spiel-Shader "p0/Reflective/Bumped Specular SMap Transparent
-//  Cutoff" (Bauzaun fence_ema_01_blue/_white, Cardinal-Zaun, viele
-//  LOD3-Modelle) rechnet im Waermebild-Zweig  farbe = float4(temp, 1)
-//  (Alpha fest 1) und macht den Alpha-Test (clip gegen _Cutoff) ERST
-//  DANACH. Es faellt nie ein Pixel weg - der Zaun wird eine Flaeche.
-//  "p0/Cutout/Bumped Diffuse" testet VOR dem Waermebild-Zweig.
+//  CAUSE (finding 12.11.2026, shader disassembly):
+//  The game shader "p0/Reflective/Bumped Specular SMap Transparent
+//  Cutoff" (construction fence fence_ema_01_blue/_white, Cardinal fence, many
+//  LOD3 models) computes  farbe = float4(temp, 1)  in the thermal branch
+//  (alpha fixed at 1) and only does the alpha test (clip against _Cutoff)
+//  AFTERWARDS. No pixel is ever discarded - the fence becomes a solid surface.
+//  "p0/Cutout/Bumped Diffuse" tests BEFORE the thermal branch.
 //
-//  WAS WIR TUN: Nur waehrend eine Waermebild-Kamera rendert (Brille ODER
-//  Visierkamera: ThermalVision.OnPreCull ... OnPostRender) bekommen die
-//  betroffenen Materialien den Cutout-Shader, danach sofort den
-//  Originalshader zurueck. _Temperature2 wird solange nach _Temperature
-//  kopiert, damit der Zaun gleich "warm" bleibt.
+//  WHAT WE DO: only while a thermal camera renders (goggles OR
+//  sight camera: ThermalVision.OnPreCull ... OnPostRender) the
+//  affected materials get the cutout shader, immediately afterwards the
+//  original shader back. Meanwhile _Temperature2 is copied to _Temperature
+//  so the fence stays equally "warm".
 //
-//  Robust: Materialliste neu bei jedem Szenenwechsel, null-sicher, keine
-//  Allokationen pro Bild, mehrere Kameras zaehlen mit (Liste aktiver
-//  Kameras), Rueckgabe auch bei Ausnahmen und beim Szenenwechsel.
+//  Robust: material list rebuilt on every scene change, null-safe, no
+//  allocations per frame, several cameras are counted (list of active
+//  cameras), restore also on exceptions and on scene change.
 // ---------------------------------------------------------------
+using SPTushonka.Reflection.Patching;
+using System.Reflection;
 using System;
 using System.Collections.Generic;
 using HarmonyLib;
@@ -49,19 +51,19 @@ namespace WaermebildVisier
 		private static bool _fehlerGemeldet;
 		private static Shader _ersatz;
 		private static readonly List<Eintrag> _liste = new List<Eintrag>();
-		// Kameras, die gerade ein Waermebild rendern (klein, keine Allokation nach dem Start)
+		// Cameras currently rendering a thermal image (small, no allocation after startup)
 		private static readonly List<ThermalVision> _aktiv = new List<ThermalVision>(4);
 
 		internal static void Starten()
 		{
-			SceneManager.sceneLoaded += (s, m) => NeuerSzene();
+			SceneManager.add_sceneLoaded(new Action<Scene, LoadSceneMode>((s, m) => NeuerSzene()));
 		}
 
 		private static void NeuerSzene()
 		{
 			try
 			{
-				// Zuerst zurueck, solange die Liste noch gilt (Materialien aus Bundles ueberleben Szenen)
+				// Restore first, while the list is still valid (materials from bundles survive scenes)
 				Alles();
 			}
 			finally
@@ -71,7 +73,7 @@ namespace WaermebildVisier
 			}
 		}
 
-		// Einmal je Szene alle betroffenen Materialien suchen - nie pro Bild.
+		// Search all affected materials once per scene - never per frame.
 		private static void Sammeln()
 		{
 			_veraltet = false;
@@ -95,8 +97,8 @@ namespace WaermebildVisier
 				});
 			}
 			if (_ersatz == null) _ersatz = Shader.Find(ErsatzShader);
-			WaermebildVisierPlugin.Log.LogInfo(_liste.Count + " Materialien mit fehlerhaftem Alpha-Test im Waermebild gefunden, Ersatzshader "
-				+ (_ersatz != null ? "da" : "FEHLT"));
+			WaermebildVisierPlugin.Log.LogInfo(_liste.Count + " materials with a broken alpha test found in thermal view, replacement shader "
+				+ (_ersatz != null ? "da" : "MISSING"));
 		}
 
 		internal static void KameraAn(ThermalVision kamera)
@@ -130,13 +132,13 @@ namespace WaermebildVisier
 		{
 			if (_veraltet) Sammeln();
 			if (_ersatz == null || _liste.Count == 0) return;
-			// Vorher setzen: bei einer Ausnahme mitten im Lauf holt Zurueck alles zurueck.
+			// Set beforehand: on an exception mid-run, Zurueck restores everything.
 			_getauscht = true;
 			for (int i = 0; i < _liste.Count; i++)
 			{
 				Eintrag e = _liste[i];
 				if (e.Mat == null) continue;
-				// Werte VOR dem Tausch lesen (aktueller Stand, nicht der vom Einsammeln)
+				// Read values BEFORE the swap (current state, not the one from collecting)
 				if (e.HatTemp) e.Temp = e.Mat.GetVector(TempId);
 				Vector4 t2 = e.HatTemp2 ? e.Mat.GetVector(Temp2Id) : e.Temp;
 				_liste[i] = e;
@@ -145,7 +147,7 @@ namespace WaermebildVisier
 			}
 		}
 
-		// Alles auf den Originalzustand - jeder Eintrag einzeln gesichert.
+		// Everything back to the original state - each entry guarded individually.
 		private static void Alles()
 		{
 			if (!_getauscht) return;
@@ -170,28 +172,48 @@ namespace WaermebildVisier
 		{
 			if (_fehlerGemeldet) return;
 			_fehlerGemeldet = true;
-			WaermebildVisierPlugin.Log.LogError("ZaunFix: " + fehler);
+			WaermebildVisierPlugin.Log.LogError("FenceFix: " + fehler);
 		}
 	}
 
-	// ThermalVision haengt an jeder Kamera mit Waermebild (Brille = Hauptkamera,
-	// Visierkamera). OnPreCull/OnPostRender laufen je Kamera und Bild.
-	[HarmonyPatch(typeof(ThermalVision))]
-	internal static class ZaunThermalPatch
+	// ThermalVision sits on every camera with thermal (goggles = main camera,
+	// sight camera). OnPreCull/OnPostRender run per camera and frame.
+	internal class ZaunVorPatch : ModulePatch
 	{
-		[HarmonyPostfix, HarmonyPatch(nameof(ThermalVision.OnPreCull))]
+		protected override MethodBase GetTargetMethod()
+		{
+			return AccessTools.Method(typeof(ThermalVision), nameof(ThermalVision.OnPreCull));
+		}
+
+		[PatchPostfix]
 		private static void VorDemRendern(ThermalVision __instance)
 		{
 			ZaunFix.KameraAn(__instance);
 		}
+	}
 
-		[HarmonyPostfix, HarmonyPatch(nameof(ThermalVision.OnPostRender))]
+	internal class ZaunNachPatch : ModulePatch
+	{
+		protected override MethodBase GetTargetMethod()
+		{
+			return AccessTools.Method(typeof(ThermalVision), nameof(ThermalVision.OnPostRender));
+		}
+
+		[PatchPostfix]
 		private static void NachDemRendern(ThermalVision __instance)
 		{
 			ZaunFix.KameraAus(__instance);
 		}
+	}
 
-		[HarmonyPostfix, HarmonyPatch(nameof(ThermalVision.OnDisable))]
+	internal class ZaunAusPatch : ModulePatch
+	{
+		protected override MethodBase GetTargetMethod()
+		{
+			return AccessTools.Method(typeof(ThermalVision), nameof(ThermalVision.OnDisable));
+		}
+
+		[PatchPostfix]
 		private static void Aus(ThermalVision __instance)
 		{
 			ZaunFix.KameraAus(__instance);
