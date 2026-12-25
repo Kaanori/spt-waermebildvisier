@@ -1,10 +1,28 @@
 # WaermebildVisier (thermal in scope)
 
-The thermal goggles (T-7, including the [GPNVG-18 Thermal](https://github.com/Kaanori/spt-gpnvg18thermal)) also work in the scope.
+**Your thermal goggles now also work through your sights.** With the T-7 (or the [GPNVG-18 Thermal](https://github.com/Kaanori/spt-gpnvg18thermal)) switched on, magnifying scopes show the thermal image too.
 
-**Why you see nothing otherwise:** A magnifying scope draws its image with its own small camera. That camera only gets thermal vision if the scope itself is a thermal scope. The goggles only sit on the main camera.
+## Features
 
-**What the plugin does:** While the goggles are on, it also switches thermal on for the scope camera, with exactly the goggles' values. Real thermal scopes (FLIR, Echo1) are still handled by the game itself.
+| Feature | What it does |
+|---|---|
+| **Thermal in the scope** | While the goggles are on, the scope shows thermal with exactly the goggles' values |
+| **Red dot and holo sights** | The dot stays usable with thermal on, and the glass is hidden so you can see through |
+| **See-through fences** | Chain-link fences no longer look like solid walls in thermal |
+
+Real thermal scopes (FLIR, Echo1) are still handled by the game itself.
+
+## Settings
+
+F12 menu, section **General**:
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Enabled** | on | Switches the mod on or off |
+| **Hide glass** | on | Hides the glass of red dot and holo sights while thermal is on |
+| **Fix see-through fences in thermal (game shader bug)** | on | See below |
+
+---
 
 ## How this mod was made (AI disclosure)
 
@@ -30,10 +48,13 @@ bug, please open an [issue](https://github.com/Kaanori/spt-waermebildvisier/issu
 
 Delete the mod's files from `BepInEx/plugins/` (settings: `BepInEx/config/` for client mods) and restart the game.
 
-## Settings (F12 → WaermebildVisier)
+---
 
-- **Enabled**: on/off
-- **Fix see-through fences in thermal (game shader bug)**: chain-link fences (blue construction fence on Factory, Cardinal fence, many LOD3 models) render as solid walls in thermal because the game shader sets alpha to 1 before the alpha test. While a thermal camera (goggles or scope) renders, the affected materials get the correct cutout shader and are switched back right after (`ZaunFix.cs`). On by default.
+## How it works
+
+- **Why you see nothing without the mod:** a magnifying scope draws its image with its own small camera. That camera only gets thermal vision if the scope itself is a thermal scope. The goggles only sit on the main camera.
+- **What the mod does:** while the goggles are on, it also switches thermal on for the scope camera.
+- **The fence fix:** chain-link fences (blue construction fence on Factory, Cardinal fence, many LOD3 models) render as solid walls in thermal because the game shader sets alpha to 1 before the alpha test. While a thermal camera (goggles or scope) renders, the affected materials get the correct cutout shader and are switched back right after (`ZaunFix.cs`).
 
 ## Building from source
 
