@@ -4,11 +4,13 @@
   <PropertyGroup>
     <AssemblyName>WaermebildVisier</AssemblyName>
     <RootNamespace>WaermebildVisier</RootNamespace>
-    <Version>2.0.0</Version>
+    <Version>2.0.1</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AssemblyTitle>WaermebildVisier</AssemblyTitle>
     <Description>Thermal goggles also work through scopes</Description>
+    <!-- Diagnostic build (logs what the game does with thermal vision): dotnet build -p:Diag=true. Never for a release. -->
+    <DefineConstants Condition="'$(Diag)' == 'true'">$(DefineConstants);DIAG</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

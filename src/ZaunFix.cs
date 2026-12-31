@@ -9,21 +9,22 @@
 //  AFTERWARDS. No pixel is ever discarded - the fence becomes a solid surface.
 //  "p0/Cutout/Bumped Diffuse" tests BEFORE the thermal branch.
 //
-//  WHAT WE DO: only while a thermal camera renders (goggles OR
-//  sight camera: ThermalVision.OnPreCull ... OnPostRender) the
-//  affected materials get the cutout shader, immediately afterwards the
-//  original shader back. Meanwhile _Temperature2 is copied to _Temperature
-//  so the fence stays equally "warm".
+//  WHAT WE DO: while any thermal camera is on (goggles OR sight camera,
+//  see Steuerung in WaermebildVisier.cs) the affected materials get the
+//  cutout shader, afterwards the original shader back. Meanwhile
+//  _Temperature2 is copied to _Temperature so the fence stays equally "warm".
+//
+//  5.0: the old per-camera hooks (ThermalVision.OnPreCull/OnPostRender)
+//  no longer run, the old component is dead. So the swap now lasts as
+//  long as thermal is on, not just for one camera's render. Side effect:
+//  with ONLY a thermal sight on (no goggles) these fences use the cutout
+//  shader in the normal view around the scope too.
 //
 //  Robust: material list rebuilt on every scene change, null-safe, no
-//  allocations per frame, several cameras are counted (list of active
-//  cameras), restore also on exceptions and on scene change.
+//  allocations per frame, restore also on exceptions and on scene change.
 // ---------------------------------------------------------------
-using SPTushonka.Reflection.Patching;
-using System.Reflection;
 using System;
 using System.Collections.Generic;
-using HarmonyLib;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -51,8 +52,6 @@ namespace WaermebildVisier
 		private static bool _fehlerGemeldet;
 		private static Shader _ersatz;
 		private static readonly List<Eintrag> _liste = new List<Eintrag>();
-		// Cameras currently rendering a thermal image (small, no allocation after startup)
-		private static readonly List<ThermalVision> _aktiv = new List<ThermalVision>(4);
 
 		internal static void Starten()
 		{
@@ -68,7 +67,6 @@ namespace WaermebildVisier
 			}
 			finally
 			{
-				_aktiv.Clear();
 				_veraltet = true;
 			}
 		}
@@ -101,26 +99,20 @@ namespace WaermebildVisier
 				+ (_ersatz != null ? "da" : "MISSING"));
 		}
 
-		internal static void KameraAn(ThermalVision kamera)
+		/// <summary>Called every frame with "is any thermal camera on". Cheap when nothing changes.</summary>
+		internal static void Setzen(bool waermebildAn)
 		{
 			try
 			{
-				if (kamera == null || !kamera.On || !WaermebildVisierPlugin.ZaunReparieren.Value) return;
-				if (!_aktiv.Contains(kamera)) _aktiv.Add(kamera);
-				if (!_getauscht) Tauschen();
-			}
-			catch (Exception fehler)
-			{
-				Melden(fehler);
-			}
-		}
-
-		internal static void KameraAus(ThermalVision kamera)
-		{
-			try
-			{
-				_aktiv.Remove(kamera);
-				if (_aktiv.Count == 0) Alles();
+				bool soll = waermebildAn && WaermebildVisierPlugin.ZaunReparieren.Value;
+				if (soll)
+				{
+					if (!_getauscht) Tauschen();
+				}
+				else if (_getauscht)
+				{
+					Alles();
+				}
 			}
 			catch (Exception fehler)
 			{
@@ -173,50 +165,6 @@ namespace WaermebildVisier
 			if (_fehlerGemeldet) return;
 			_fehlerGemeldet = true;
 			WaermebildVisierPlugin.Log.LogError("FenceFix: " + fehler);
-		}
-	}
-
-	// ThermalVision sits on every camera with thermal (goggles = main camera,
-	// sight camera). OnPreCull/OnPostRender run per camera and frame.
-	internal class ZaunVorPatch : ModulePatch
-	{
-		protected override MethodBase GetTargetMethod()
-		{
-			return AccessTools.Method(typeof(ThermalVision), nameof(ThermalVision.OnPreCull));
-		}
-
-		[PatchPostfix]
-		private static void VorDemRendern(ThermalVision __instance)
-		{
-			ZaunFix.KameraAn(__instance);
-		}
-	}
-
-	internal class ZaunNachPatch : ModulePatch
-	{
-		protected override MethodBase GetTargetMethod()
-		{
-			return AccessTools.Method(typeof(ThermalVision), nameof(ThermalVision.OnPostRender));
-		}
-
-		[PatchPostfix]
-		private static void NachDemRendern(ThermalVision __instance)
-		{
-			ZaunFix.KameraAus(__instance);
-		}
-	}
-
-	internal class ZaunAusPatch : ModulePatch
-	{
-		protected override MethodBase GetTargetMethod()
-		{
-			return AccessTools.Method(typeof(ThermalVision), nameof(ThermalVision.OnDisable));
-		}
-
-		[PatchPostfix]
-		private static void Aus(ThermalVision __instance)
-		{
-			ZaunFix.KameraAus(__instance);
 		}
 	}
 }
